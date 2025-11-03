@@ -1,22 +1,65 @@
-const db = require("../config/db");
-const bcrypt = require("bcrypt");
+const { hash, verify } = require('@node-rs/argon2');
+const db = require('../config/db');
 
-exports.register = async (req, res) => {
-  const { name, password } = req.body;
+const authController = {
+  register: async (req, res) => {
+    try {
+      const { name, password, role = 'student' } = req.body;
 
-  if (!name || !password) {
-    return res.status(400).json({ message: "Name and password required" });
+      if (!name || !password) {
+        return res.status(400).json({ error: 'Name and password are required' });
+      }
+
+      db.query('SELECT id FROM users WHERE name = ?', [name], async (error, results) => {
+        if (error) return res.status(500).json({ error: error.message });
+        if (results.length > 0) return res.status(400).json({ error: 'Username already exists' });
+
+        const passwordHash = await hash(password);
+        
+        db.query(
+          'INSERT INTO users (name, password, role) VALUES (?, ?, ?)',
+          [name, passwordHash, role],
+          (error, results) => {
+            if (error) return res.status(500).json({ error: error.message });
+            res.status(201).json({
+              message: 'User registered successfully',
+              userId: results.insertId
+            });
+          }
+        );
+      });
+    } catch (error) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
+  },
+
+  login: async (req, res) => {
+    try {
+      const { name, password } = req.body;
+      if (!name || !password) return res.status(400).json({ error: 'Name and password are required' });
+
+      db.query('SELECT id, name, password, role FROM users WHERE name = ?', [name], async (error, results) => {
+        if (error) return res.status(500).json({ error: error.message });
+        if (results.length === 0) return res.status(401).json({ error: 'Invalid credentials' });
+
+        const user = results[0];
+        
+        if (user.password.startsWith('$argon2')) {
+          const isValidPassword = await verify(user.password, password);
+          if (!isValidPassword) return res.status(401).json({ error: 'Invalid credentials' });
+        } else {
+          if (user.password !== password) return res.status(401).json({ error: 'Invalid credentials' });
+        }
+
+        res.json({
+          message: 'Login successful',
+          user: { id: user.id, name: user.name, role: user.role }
+        });
+      });
+    } catch (error) {
+      res.status(500).json({ error: 'Internal server error' });
+    }
   }
-
-  const hashedPassword = await bcrypt.hash(password, 10);
-
-  const sql = "INSERT INTO users (name, password, role) VALUES (?, ?, ?)";
-  db.query(sql, [name, hashedPassword, "student"], (err) => {
-    if (err) return res.status(500).json(err);
-    return res.json({ message: "User registered successfully" });
-  });
 };
 
-exports.login = (req, res) => {
-  res.json({ message: "Login OK" });
-};
+module.exports = authController;
