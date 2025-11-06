@@ -6,10 +6,14 @@ const historyController = {
       SELECT 
         h.*, 
         a.name as asset_name, 
-        u.name as user_name
+        borrower.name as borrower_name,
+        approver.name as approver_name,
+        receiver.name as receiver_name
       FROM history h 
       JOIN assets a ON h.assetId = a.id 
-      JOIN users u ON h.userId = u.id
+      JOIN users borrower ON h.userId = borrower.id
+      LEFT JOIN users approver ON h.approvalId = approver.id
+      LEFT JOIN users receiver ON h.receiverId = receiver.id
       ORDER BY h.borrowDate DESC
     `, (error, results) => {
       if (error) return res.status(500).json({ error: error.message });
@@ -23,9 +27,10 @@ const historyController = {
       borrowDate, 
       returnDate, 
       userId, 
-      approvalBy, 
-      receivedBy, 
-      actualReturnDate 
+      approvalId, 
+      receiverId, 
+      actualReturnDate,
+      status
     } = req.body;
     
     if (!assetId || !borrowDate || !returnDate || !userId) {
@@ -36,9 +41,9 @@ const historyController = {
 
     db.query(
       `INSERT INTO history 
-       (assetId, borrowDate, returnDate, userId, approver_name, receiver_name, actualReturnDate) 
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [assetId, borrowDate, returnDate, userId, approvalBy, receivedBy, actualReturnDate || null],
+       (assetId, borrowDate, returnDate, userId, approvalId, receiverId, actualReturnDate, status) 
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [assetId, borrowDate, returnDate, userId, approvalId, receiverId, actualReturnDate || null, status || 'completed'],
       (error, results) => {
         if (error) return res.status(500).json({ error: error.message });
         res.status(201).json({
@@ -55,9 +60,13 @@ const historyController = {
       SELECT 
         h.*, 
         a.name as asset_name, 
-        a.imageUrl
+        a.imageUrl,
+        approver.name as approver_name,
+        receiver.name as receiver_name
       FROM history h 
       JOIN assets a ON h.assetId = a.id 
+      LEFT JOIN users approver ON h.approvalId = approver.id
+      LEFT JOIN users receiver ON h.receiverId = receiver.id
       WHERE h.userId = ?
       ORDER BY h.borrowDate DESC
     `, [userId], (error, results) => {
@@ -72,10 +81,14 @@ const historyController = {
       SELECT 
         h.*, 
         a.name as asset_name, 
-        u.name as user_name
+        borrower.name as borrower_name,
+        approver.name as approver_name,
+        receiver.name as receiver_name
       FROM history h 
       JOIN assets a ON h.assetId = a.id 
-      JOIN users u ON h.userId = u.id
+      JOIN users borrower ON h.userId = borrower.id
+      LEFT JOIN users approver ON h.approvalId = approver.id
+      LEFT JOIN users receiver ON h.receiverId = receiver.id
       WHERE h.id = ?
     `, [historyId], (error, results) => {
       if (error) return res.status(500).json({ error: error.message });
@@ -86,11 +99,11 @@ const historyController = {
 
   updateHistory: (req, res) => {
     const historyId = req.params.id;
-    const { actualReturnDate, receivedBy } = req.body;
+    const { actualReturnDate, receiverId } = req.body;
 
     db.query(
-      'UPDATE history SET actualReturnDate = ?, receiver_name = ? WHERE id = ?',
-      [actualReturnDate, receivedBy, historyId],
+      'UPDATE history SET actualReturnDate = ?, receiverId = ? WHERE id = ?',
+      [actualReturnDate, receiverId, historyId],
       (error, results) => {
         if (error) return res.status(500).json({ error: error.message });
         if (results.affectedRows === 0) return res.status(404).json({ error: 'History record not found' });
@@ -106,6 +119,45 @@ const historyController = {
       if (error) return res.status(500).json({ error: error.message });
       if (results.affectedRows === 0) return res.status(404).json({ error: 'History record not found' });
       res.json({ message: 'History record deleted successfully' });
+    });
+  },
+
+  getHistoryByStaff: (req, res) => {
+    const { assetId, userId, status } = req.query;
+    let query = `
+      SELECT 
+        h.*, 
+        a.name as asset_name, 
+        borrower.name as borrower_name,
+        approver.name as approver_name,
+        receiver.name as receiver_name
+      FROM history h 
+      JOIN assets a ON h.assetId = a.id 
+      JOIN users borrower ON h.userId = borrower.id
+      LEFT JOIN users approver ON h.approvalId = approver.id
+      LEFT JOIN users receiver ON h.receiverId = receiver.id
+      WHERE 1=1
+    `;
+    const params = [];
+
+    if (assetId) {
+      query += ' AND h.assetId = ?';
+      params.push(assetId);
+    }
+    if (userId) {
+      query += ' AND h.userId = ?';
+      params.push(userId);
+    }
+    if (status) {
+      query += ' AND h.status = ?';
+      params.push(status);
+    }
+
+    query += ' ORDER BY h.borrowDate DESC';
+
+    db.query(query, params, (error, results) => {
+      if (error) return res.status(500).json({ error: error.message });
+      res.json(results);
     });
   }
 };
