@@ -37,7 +37,6 @@ app.get('/api/test-db', (req, res) => {
   });
 });
 
-// Add this test endpoint to verify images are accessible
 app.get('/api/test-images', (req, res) => {
   const fs = require('fs');
   const path = require('path');
