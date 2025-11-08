@@ -1,13 +1,18 @@
 const express = require('express');
+const router = express.Router();
 const requestsController = require('../controllers/requestsController');
 
-const router = express.Router();
+router.get('/student/:userId/requests', requestsController.getStudentRequests); 
+router.get('/student/:userId/history', requestsController.getStudentHistory);   
+router.post('/', requestsController.createRequest); 
 
-router.get('/', requestsController.getAllRequests);
-router.get('/user/:userId', requestsController.getRequestsByUser);
-router.get('/user/:userId/today', requestsController.getTodayRequestsByUser); // New endpoint
-router.post('/', requestsController.createRequest);
-router.put('/:id', requestsController.updateRequestStatus);
-router.delete('/:id', requestsController.deleteRequest);
+router.get('/lecturer/:lecturerId/history', requestsController.getLecturerHistory);
+router.get('/pending', requestsController.getPendingRequests); 
+router.put('/:id/approve-reject', requestsController.approveOrRejectRequest); 
+
+router.get('/staff/history', requestsController.getAllHistory);
+router.get('/borrowed', requestsController.getBorrowedRequests); 
+router.put('/:id/return', requestsController.processReturn); 
+router.delete('/:id', requestsController.deleteRequest); 
 
 module.exports = router;

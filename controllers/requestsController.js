@@ -1,25 +1,98 @@
 const db = require('../config/db');
 
 const requestsController = {
-  getAllRequests: (req, res) => {
+
+  getAllHistory: (req, res) => {
     db.query(`
-      SELECT r.*, a.name as asset_name, u.name as user_name 
-      FROM requests r 
-      JOIN assets a ON r.assetId = a.id 
+    SELECT 
+      r.*,
+      a.name as asset_name,
+      u.name as student_name,
+      approver.name as approver_name,
+      receiver.name as receiver_name
+    FROM requests r
+    JOIN assets a ON r.assetId = a.id
+    JOIN users u ON r.userId = u.id
+    LEFT JOIN users approver ON r.approvalId = approver.id
+    LEFT JOIN users receiver ON r.receiverId = receiver.id
+    ORDER BY r.borrowDate DESC
+  `, (error, results) => {
+      if (error) return res.status(500).json({ error: error.message });
+      res.json(results);
+    });
+  },
+
+  getLecturerHistory: (req, res) => {
+    const lecturerId = req.params.lecturerId;
+
+    db.query(`
+    SELECT 
+      r.*,
+      a.name as asset_name,
+      a.imageUrl,
+      u.name as student_name
+    FROM requests r
+    JOIN assets a ON r.assetId = a.id
+    JOIN users u ON r.userId = u.id
+    WHERE r.approvalId = ?
+    ORDER BY r.borrowDate DESC
+  `, [lecturerId], (error, results) => {
+      if (error) return res.status(500).json({ error: error.message });
+      res.json(results);
+    });
+  },
+
+  getPendingRequests: (req, res) => {
+    db.query(`
+      SELECT 
+        r.*,
+        a.name as asset_name,
+        a.imageUrl,
+        u.name as student_name
+      FROM requests r
+      JOIN assets a ON r.assetId = a.id
       JOIN users u ON r.userId = u.id
+      WHERE r.status = 'pending'
+      ORDER BY r.borrowDate ASC
     `, (error, results) => {
       if (error) return res.status(500).json({ error: error.message });
       res.json(results);
     });
   },
 
-  getRequestsByUser: (req, res) => {
+  getStudentRequests: (req, res) => {
     const userId = req.params.userId;
+
     db.query(`
-      SELECT r.*, a.name as asset_name, a.imageUrl 
-      FROM requests r 
-      JOIN assets a ON r.assetId = a.id 
-      WHERE r.userId = ?
+      SELECT 
+        r.*,
+        a.name as asset_name,
+        a.imageUrl,
+        a.status as asset_status
+      FROM requests r
+      JOIN assets a ON r.assetId = a.id
+      WHERE r.userId = ? AND r.status IN ('pending', 'borrowed')
+      ORDER BY r.borrowDate DESC
+    `, [userId], (error, results) => {
+      if (error) return res.status(500).json({ error: error.message });
+      res.json(results);
+    });
+  },
+
+  getStudentHistory: (req, res) => {
+    const userId = req.params.userId;
+
+    db.query(`
+      SELECT 
+        r.*,
+        a.name as asset_name,
+        a.imageUrl,
+        approver.name as approver_name
+      FROM requests r
+      JOIN assets a ON r.assetId = a.id
+      LEFT JOIN users approver ON r.approvalId = approver.id
+      WHERE r.userId = ? AND r.status IN ('rejected', 'returned')
+      ORDER BY r.borrowDate DESC
     `, [userId], (error, results) => {
       if (error) return res.status(500).json({ error: error.message });
       res.json(results);
@@ -28,57 +101,63 @@ const requestsController = {
 
   createRequest: (req, res) => {
     const { assetId, userId, borrowDate, returnDate } = req.body;
-    
-    if (!assetId || !userId) {
-      return res.status(400).json({ error: 'Asset ID and User ID are required' });
+
+    if (!assetId || !userId || !borrowDate || !returnDate) {
+      return res.status(400).json({
+        error: 'Asset ID, User ID, Borrow Date and Return Date are required'
+      });
     }
 
-    const today = borrowDate ? new Date(borrowDate).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
-    const tomorrow = returnDate ? new Date(returnDate).toISOString().split('T')[0] : new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const today = new Date().toISOString().split('T')[0];
+    if (borrowDate < today) {
+      return res.status(400).json({ error: 'Borrow date must be from today' });
+    }
+    if (returnDate < borrowDate) {
+      return res.status(400).json({ error: 'Return date must be after borrow date' });
+    }
 
     db.query(
-      'SELECT id FROM requests WHERE userId = ? AND borrowDate = ?',
-      [userId, today],
+      `SELECT id FROM requests WHERE userId = ? AND borrowDate = ? AND status IN ('pending', 'borrowed')`,
+      [userId, borrowDate],
       (error, results) => {
         if (error) return res.status(500).json({ error: error.message });
-        
+
         if (results.length > 0) {
-          return res.status(400).json({ 
-            error: 'You can only borrow one asset per day' 
+          return res.status(400).json({
+            error: 'You can only borrow one asset per day'
           });
         }
 
         db.query(
-          'SELECT * FROM assets WHERE id = ? AND status = "available" AND quantity > 0',
+          'SELECT * FROM assets WHERE id = ? AND status = "available"',
           [assetId],
           (error, assetResults) => {
             if (error) return res.status(500).json({ error: error.message });
-            
+
             if (assetResults.length === 0) {
-              return res.status(400).json({ 
-                error: 'Asset not available or out of stock' 
+              return res.status(400).json({
+                error: 'Asset not available for borrowing'
               });
             }
 
             db.query(
               'INSERT INTO requests (assetId, borrowDate, returnDate, userId, status) VALUES (?, ?, ?, ?, "pending")',
-              [assetId, today, tomorrow, userId],
+              [assetId, borrowDate, returnDate, userId],
               (error, results) => {
                 if (error) return res.status(500).json({ error: error.message });
-                
+
                 db.query(
                   'UPDATE assets SET status = "pending" WHERE id = ?',
                   [assetId],
                   (updateError) => {
                     if (updateError) {
                       console.error('Failed to update asset status:', updateError);
+                      return res.status(500).json({ error: 'Failed to update asset status' });
                     }
-                    
+
                     res.status(201).json({
                       message: 'Borrow request submitted successfully',
-                      requestId: results.insertId,
-                      borrowDate: today,
-                      returnDate: tomorrow
+                      requestId: results.insertId
                     });
                   }
                 );
@@ -90,130 +169,157 @@ const requestsController = {
     );
   },
 
-  updateRequestStatus: (req, res) => {
+  approveOrRejectRequest: (req, res) => {
     const requestId = req.params.id;
-    const { status, approvalId, rejectionReason } = req.body;
-    
-    if (!status) return res.status(400).json({ error: 'Status is required' });
+    const { action, rejectionReason, lecturerId } = req.body;
 
-    console.log(`Updating request ${requestId} to status: ${status}`);
+    if (!lecturerId) {
+      return res.status(400).json({ error: 'Lecturer ID is required' });
+    }
 
-    db.query(
-      'SELECT assetId FROM requests WHERE id = ?',
-      [requestId],
-      (error, requestResults) => {
-        if (error) {
-          console.error('Error finding request:', error);
-          return res.status(500).json({ error: error.message });
-        }
-        
-        if (requestResults.length === 0) {
-          return res.status(404).json({ error: 'Request not found' });
-        }
+    if (!['approve', 'reject'].includes(action)) {
+      return res.status(400).json({ error: 'Action must be "approve" or "reject"' });
+    }
 
-        const assetId = requestResults[0].assetId;
-        console.log(`Found assetId: ${assetId} for request ${requestId}`);
+    db.query(`
+    SELECT r.*, a.status as asset_status 
+    FROM requests r 
+    JOIN assets a ON r.assetId = a.id 
+    WHERE r.id = ? AND r.status = 'pending'
+  `, [requestId], (error, results) => {
+      if (error) return res.status(500).json({ error: error.message });
+      if (results.length === 0) return res.status(404).json({ error: 'Pending request not found' });
 
-        let updateQuery = 'UPDATE requests SET status = ?, approvalId = ? WHERE id = ?';
-        let queryParams = [status, approvalId, requestId];
+      const request = results[0];
 
-        if (status === 'rejected' && rejectionReason) {
-          updateQuery = 'UPDATE requests SET status = ?, approvalId = ?, rejectionReason = ? WHERE id = ?';
-          queryParams = [status, approvalId, rejectionReason, requestId];
-          console.log(`Rejection reason: ${rejectionReason}`);
-        }
+      if (action === 'approve') {
+        db.query(
+          'UPDATE requests SET status = "borrowed", approvalId = ? WHERE id = ?',
+          [lecturerId, requestId],
+          (error, results) => {
+            if (error) return res.status(500).json({ error: error.message });
 
-        db.query(updateQuery, queryParams, (error, results) => {
-          if (error) {
-            console.error('Error updating request:', error);
-            return res.status(500).json({ error: error.message });
-          }
-
-          let assetStatus;
-          if (status === 'borrowed') {
-            assetStatus = 'borrowed';
-          } else if (status === 'rejected') {
-            assetStatus = 'available'; // Change back to available when rejected
-          } else if (status === 'pending') {
-            assetStatus = 'pending';
-          }
-
-          console.log(`Updating asset ${assetId} status to: ${assetStatus}`);
-
-          if (assetStatus) {
             db.query(
-              'UPDATE assets SET status = ? WHERE id = ?',
-              [assetStatus, assetId],
-              (assetError) => {
-                if (assetError) {
-                  console.error('Failed to update asset status:', assetError);
-                  return res.status(500).json({ error: 'Failed to update asset status' });
-                }
-                
-                console.log(`Successfully updated asset ${assetId} status to ${assetStatus}`);
-                res.json({ 
-                  message: 'Request updated successfully',
-                  assetStatus: assetStatus
-                });
+              'UPDATE assets SET status = "borrowed" WHERE id = ?',
+              [request.assetId],
+              (error, assetResults) => {
+                if (error) return res.status(500).json({ error: error.message });
+                res.json({ message: 'Request approved successfully' });
               }
             );
-          } else {
-            res.json({ message: 'Request updated successfully' });
           }
-        });
+        );
+      } else if (action === 'reject') {
+        db.query(
+          'UPDATE requests SET status = "rejected", approvalId = ?, rejectionReason = ? WHERE id = ?',
+          [lecturerId, rejectionReason || 'No reason provided', requestId],
+          (error, results) => {
+            if (error) return res.status(500).json({ error: error.message });
+
+            db.query(
+              'UPDATE assets SET status = "available" WHERE id = ?',
+              [request.assetId],
+              (error, assetResults) => {
+                if (error) return res.status(500).json({ error: error.message });
+                res.json({ message: 'Request rejected successfully' });
+              }
+            );
+          }
+        );
       }
-    );
+    });
+  },
+
+  processReturn: (req, res) => {
+    const requestId = req.params.id;
+    const { staffId } = req.body;
+
+    if (!staffId) {
+      return res.status(400).json({ error: 'Staff ID is required' });
+    }
+
+    db.query(`
+    SELECT r.* 
+    FROM requests r 
+    WHERE r.id = ? AND r.status = 'borrowed'
+  `, [requestId], (error, results) => {
+      if (error) return res.status(500).json({ error: error.message });
+      if (results.length === 0) return res.status(404).json({ error: 'Borrowed request not found' });
+
+      const request = results[0];
+      const actualReturnDate = new Date().toISOString().split('T')[0];
+
+      db.query(
+        'UPDATE requests SET status = "returned", receiverId = ?, actualReturnDate = ? WHERE id = ?',
+        [staffId, actualReturnDate, requestId],
+        (error, results) => {
+          if (error) return res.status(500).json({ error: error.message });
+
+          db.query(
+            'UPDATE assets SET status = "available" WHERE id = ?',
+            [request.assetId],
+            (error, assetResults) => {
+              if (error) return res.status(500).json({ error: error.message });
+              res.json({
+                message: 'Asset returned successfully',
+                actualReturnDate: actualReturnDate
+              });
+            }
+          );
+        }
+      );
+    });
+  },
+
+  getBorrowedRequests: (req, res) => {
+    db.query(`
+      SELECT 
+        r.*,
+        a.name as asset_name,
+        a.imageUrl,
+        u.name as student_name
+      FROM requests r
+      JOIN assets a ON r.assetId = a.id
+      JOIN users u ON r.userId = u.id
+      WHERE r.status = 'borrowed'
+      ORDER BY r.returnDate ASC
+    `, (error, results) => {
+      if (error) return res.status(500).json({ error: error.message });
+      res.json(results);
+    });
   },
 
   deleteRequest: (req, res) => {
     const requestId = req.params.id;
-    
+
     db.query(
-      'SELECT assetId FROM requests WHERE id = ?',
+      'SELECT assetId, status FROM requests WHERE id = ?',
       [requestId],
       (error, requestResults) => {
         if (error) return res.status(500).json({ error: error.message });
-        
+
         if (requestResults.length > 0) {
-          const assetId = requestResults[0].assetId;
-          
-          db.query(
-            'UPDATE assets SET status = "available" WHERE id = ?',
-            [assetId],
-            (assetError) => {
-              if (assetError) {
-                console.error('Failed to update asset status:', assetError);
+          const request = requestResults[0];
+
+          if (request.status === 'pending' || request.status === 'borrowed') {
+            db.query(
+              'UPDATE assets SET status = "available" WHERE id = ?',
+              [request.assetId],
+              (assetError) => {
+                if (assetError) {
+                  console.error('Failed to update asset status:', assetError);
+                }
               }
-              
-              db.query('DELETE FROM requests WHERE id = ?', [requestId], (deleteError, results) => {
-                if (deleteError) return res.status(500).json({ error: deleteError.message });
-                res.json({ message: 'Request deleted successfully' });
-              });
-            }
-          );
-        } else {
-          db.query('DELETE FROM requests WHERE id = ?', [requestId], (deleteError, results) => {
-            if (deleteError) return res.status(500).json({ error: deleteError.message });
-            res.json({ message: 'Request deleted successfully' });
-          });
+            );
+          }
         }
+
+        db.query('DELETE FROM requests WHERE id = ?', [requestId], (deleteError, results) => {
+          if (deleteError) return res.status(500).json({ error: deleteError.message });
+          res.json({ message: 'Request deleted successfully' });
+        });
       }
     );
-  },
-
-  getTodayRequestsByUser: (req, res) => {
-    const userId = req.params.userId;
-    const today = new Date().toISOString().split('T')[0];
-    
-    db.query(`
-      SELECT r.*, a.name as asset_name, a.imageUrl 
-      FROM requests r 
-      JOIN assets a ON r.assetId = a.id 
-      WHERE r.userId = ? AND r.borrowDate = ?
-    `, [userId, today], (error, results) => {
-      if (error) return res.status(500).json({ error: error.message });
-      res.json(results);
-    });
   }
 };
 
