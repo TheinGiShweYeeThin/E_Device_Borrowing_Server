@@ -5,6 +5,7 @@ const requestsController = require('../controllers/requestsController');
 router.get('/student/:userId/requests', requestsController.getStudentRequests); 
 router.get('/student/:userId/history', requestsController.getStudentHistory);   
 router.post('/', requestsController.createRequest); 
+router.get('/user/:userId/today', requestsController.getStudentTodayRequests);
 
 router.get('/lecturer/:lecturerId/history', requestsController.getLecturerHistory);
 router.get('/pending', requestsController.getPendingRequests); 

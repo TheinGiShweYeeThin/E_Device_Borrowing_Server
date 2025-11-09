@@ -9,10 +9,8 @@ const assetsController = {
     const params = [];
     
     if (role === 'student') {
-      query += ' WHERE status = "available"';
+      query += ' WHERE status != "disabled"';
     }
-
-    query += ' ORDER BY name ASC';
     
     db.query(query, params, (error, results) => {
       if (error) return res.status(500).json({ error: error.message });

@@ -60,6 +60,28 @@ const requestsController = {
     });
   },
 
+  getStudentTodayRequests: (req, res) => {
+    const userId = req.params.userId;
+    const today = new Date().toISOString().split('T')[0];
+
+    db.query(`
+    SELECT 
+      r.*,
+      a.name as asset_name,
+      a.imageUrl,
+      approver.name as approver_name
+    FROM requests r
+    JOIN assets a ON r.assetId = a.id
+    LefT JOIN users approver ON r.approvalId = approver.id
+    WHERE r.userId = ? 
+      AND r.borrowDate = ?
+      AND r.status IN ('pending', 'borrowed')
+    ORDER BY r.borrowDate DESC
+  `, [userId, today], (error, results) => {
+      if (error) return res.status(500).json({ error: error.message });
+      res.json(results);
+    });
+  },
   getStudentRequests: (req, res) => {
     const userId = req.params.userId;
 
@@ -68,9 +90,11 @@ const requestsController = {
         r.*,
         a.name as asset_name,
         a.imageUrl,
-        a.status as asset_status
+        a.status as asset_status,
+        approver.name as approver_name
       FROM requests r
       JOIN assets a ON r.assetId = a.id
+      Left JOIN users approver ON r.approvalId = approver.id
       WHERE r.userId = ? AND r.status IN ('pending', 'borrowed')
       ORDER BY r.borrowDate DESC
     `, [userId], (error, results) => {
@@ -172,61 +196,79 @@ const requestsController = {
   approveOrRejectRequest: (req, res) => {
     const requestId = req.params.id;
     const { action, rejectionReason, lecturerId } = req.body;
-
-    if (!lecturerId) {
-      return res.status(400).json({ error: 'Lecturer ID is required' });
-    }
-
-    if (!['approve', 'reject'].includes(action)) {
-      return res.status(400).json({ error: 'Action must be "approve" or "reject"' });
-    }
-
+  
+  
     db.query(`
-    SELECT r.*, a.status as asset_status 
-    FROM requests r 
-    JOIN assets a ON r.assetId = a.id 
-    WHERE r.id = ? AND r.status = 'pending'
-  `, [requestId], (error, results) => {
-      if (error) return res.status(500).json({ error: error.message });
-      if (results.length === 0) return res.status(404).json({ error: 'Pending request not found' });
-
-      const request = results[0];
-
-      if (action === 'approve') {
-        db.query(
-          'UPDATE requests SET status = "borrowed", approvalId = ? WHERE id = ?',
-          [lecturerId, requestId],
-          (error, results) => {
-            if (error) return res.status(500).json({ error: error.message });
-
-            db.query(
-              'UPDATE assets SET status = "borrowed" WHERE id = ?',
-              [request.assetId],
-              (error, assetResults) => {
-                if (error) return res.status(500).json({ error: error.message });
-                res.json({ message: 'Request approved successfully' });
-              }
-            );
-          }
-        );
-      } else if (action === 'reject') {
-        db.query(
-          'UPDATE requests SET status = "rejected", approvalId = ?, rejectionReason = ? WHERE id = ?',
-          [lecturerId, rejectionReason || 'No reason provided', requestId],
-          (error, results) => {
-            if (error) return res.status(500).json({ error: error.message });
-
-            db.query(
-              'UPDATE assets SET status = "available" WHERE id = ?',
-              [request.assetId],
-              (error, assetResults) => {
-                if (error) return res.status(500).json({ error: error.message });
-                res.json({ message: 'Request rejected successfully' });
-              }
-            );
-          }
-        );
+      SELECT r.*, a.status as asset_status, a.id as asset_id
+      FROM requests r 
+      JOIN assets a ON r.assetId = a.id 
+      WHERE r.id = ? AND r.status = 'pending'
+    `, [requestId], (error, results) => {
+      if (error) {
+        return res.status(500).json({ error: error.message });
       }
+      
+      if (results.length === 0) {
+        return res.status(404).json({ error: 'Pending request not found' });
+      }
+  
+      const request = results[0];
+      const assetId = request.asset_id;
+      
+      const updateRequest = (callback) => {
+        if (action === 'approve') {
+          db.query(
+            'UPDATE requests SET status = "borrowed", approvalId = ? WHERE id = ?',
+            [lecturerId, requestId],
+            callback
+          );
+        } else {
+          db.query(
+            'UPDATE requests SET status = "rejected", approvalId = ?, rejectionReason = ? WHERE id = ?',
+            [lecturerId, rejectionReason || 'No reason provided', requestId],
+            callback
+          );
+        }
+      };
+  
+      const updateAsset = (assetStatus, callback) => {
+        
+        db.query(
+          'UPDATE assets SET status = ? WHERE id = ?',
+          [assetStatus, assetId],
+          callback
+        );
+      };
+  
+      updateRequest((error, results) => {
+        if (error) {
+          return res.status(500).json({ error: error.message });
+        }
+  
+        const assetStatus = action === 'approve' ? 'borrowed' : 'available'; 
+        
+        updateAsset(assetStatus, (error, assetResults) => {
+          if (error) {
+            // If asset update fails, revert the request
+            const revertStatus = 'pending';
+            db.query(
+              'UPDATE requests SET status = ? WHERE id = ?',
+              [revertStatus, requestId],
+              (revertError) => {
+                console.error('Failed to revert request:', revertError);
+              }
+            );
+            return res.status(500).json({ 
+              error: 'Failed to update asset status. Request reverted.' 
+            });
+          }
+  
+          res.json({
+            message: `Request ${action === 'approve' ? 'approved' : 'rejected'} successfully`,
+            assetUpdated: true
+          });
+        });
+      });
     });
   },
 
