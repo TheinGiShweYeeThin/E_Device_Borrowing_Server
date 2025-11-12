@@ -6,11 +6,11 @@ router.get('/', assetsController.getAllAssets);
 router.get('/category/:category', assetsController.getAssetsByCategory); 
 router.get('/:id', assetsController.getAssetById);    
          
-//sraff only routes
-router.post('/', assetsController.addAsset);                    
-router.put('/:id', assetsController.updateAsset);                
-router.patch('/:id/disable', assetsController.disableAsset);      
-router.patch('/:id/enable', assetsController.enableAsset);       
-router.delete('/:id', assetsController.deleteAsset);              
+//sraff only routes               
+router.put('/:id', assetsController.updateAsset);                      
+router.delete('/:id', assetsController.deleteAsset);         
+
+router.post('/',assetsController.uploadMiddleware,assetsController.createAsset);
+router.get('/staff', assetsController.getStaffAssets);
 
 module.exports = router;
