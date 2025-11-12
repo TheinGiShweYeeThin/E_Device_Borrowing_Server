@@ -5,10 +5,10 @@ const fs = require('fs');
 
 const storage = multer.diskStorage({
   destination: function (req, file, cb) {
-    const uploadPath = path.join(__dirname, '../../E-Device_Borrowing/project_1/assets/images/');
-        if (!fs.existsSync(uploadPath)) {
+    const uploadPath = path.join(__dirname, '../public/images/');
+    if (!fs.existsSync(uploadPath)) {
       fs.mkdirSync(uploadPath, { recursive: true });
-      console.log('🟢 Created upload directory:', uploadPath);
+      console.log('Created upload directory:', uploadPath);
     }
     cb(null, uploadPath);
   },
@@ -49,7 +49,7 @@ const assetsController = {
 
     addAsset: (req, res) => {
         const { name, category } = req.body;
-        const imageUrl = req.file ? req.file.filename : req.body.imageUrl; // ใช้ชื่อไฟล์ที่อัปโหลด หรือ URL เก่า (ถ้ามี)
+        const imageUrl = req.file ? req.file.filename : req.body.imageUrl; 
         
         if (!name) {
           return res.status(400).json({ error: 'Asset name is required' });
@@ -117,7 +117,7 @@ const assetsController = {
 
   db.query(query, values, (error, results) => {
     if (error) {
-      console.error('❌ Error updating asset:', error);
+      console.error('Error updating asset:', error);
       return res.status(500).json({ message: 'Database error while updating asset', error: error.sqlMessage });
     }
     if (results.affectedRows === 0) {

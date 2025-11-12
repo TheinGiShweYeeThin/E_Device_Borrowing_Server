@@ -6,7 +6,7 @@ router.get('/', assetsController.getAllAssets);
 router.get('/category/:category', assetsController.getAssetsByCategory); 
 router.get('/:id', assetsController.getAssetById);    
          
-//sraff only routes               
+//staff only routes               
 router.put('/:id', assetsController.updateAsset);                      
 router.delete('/:id', assetsController.deleteAsset);         
 

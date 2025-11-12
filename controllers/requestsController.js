@@ -30,10 +30,12 @@ const requestsController = {
       r.*,
       a.name as asset_name,
       a.imageUrl,
-      u.name as student_name
+      u.name as student_name,
+      receiver.name as receiver_name
     FROM requests r
     JOIN assets a ON r.assetId = a.id
     JOIN users u ON r.userId = u.id
+    LEFT JOIN users receiver ON r.receiverId = receiver.id
     WHERE r.approvalId = ?
     ORDER BY r.borrowDate DESC
   `, [lecturerId], (error, results) => {
@@ -91,10 +93,12 @@ const requestsController = {
         a.name as asset_name,
         a.imageUrl,
         a.status as asset_status,
-        approver.name as approver_name
+        approver.name as approver_name,
+        receiver.name as receiver_name
       FROM requests r
       JOIN assets a ON r.assetId = a.id
       Left JOIN users approver ON r.approvalId = approver.id
+      LEFT JOIN users receiver ON r.receiverId = receiver.id
       WHERE r.userId = ? AND r.status IN ('pending', 'borrowed')
       ORDER BY r.borrowDate DESC
     `, [userId], (error, results) => {
@@ -111,10 +115,12 @@ const requestsController = {
         r.*,
         a.name as asset_name,
         a.imageUrl,
-        approver.name as approver_name
+        approver.name as approver_name,
+        receiver.name as receiver_name
       FROM requests r
       JOIN assets a ON r.assetId = a.id
       LEFT JOIN users approver ON r.approvalId = approver.id
+      LEFT JOIN users receiver ON r.receiverId = receiver.id
       WHERE r.userId = ? AND r.status IN ('rejected', 'returned')
       ORDER BY r.borrowDate DESC
     `, [userId], (error, results) => {

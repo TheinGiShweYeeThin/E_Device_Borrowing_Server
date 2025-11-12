@@ -137,7 +137,7 @@ const historyController = {
       JOIN users borrower ON r.userId = borrower.id
       LEFT JOIN users approver ON r.approvalId = approver.id
       LEFT JOIN users receiver ON r.receiverId = receiver.id
-      WHERE (r.status = 'returned' OR r.status = 'rejected')
+       WHERE r.status IN ('pending', 'borrowed', 'returned', 'rejected')
   `;
 
   const params = [];
@@ -159,7 +159,7 @@ const historyController = {
 
     
       
-      res.json(results); // ส่งผลลัพธ์ที่ครบถ้วนจาก SQL Query กลับไปเลย
+      res.json(results); 
 });
 }
 };
