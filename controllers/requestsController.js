@@ -272,47 +272,6 @@ const requestsController = {
     });
   },
 
-  processReturn: (req, res) => {
-    const requestId = req.params.id;
-    const { staffId } = req.body;
-
-    if (!staffId) {
-      return res.status(400).json({ error: 'Staff ID is required' });
-    }
-
-    db.query(`
-    SELECT r.* 
-    FROM requests r 
-    WHERE r.id = ? AND r.status = 'borrowed'
-  `, [requestId], (error, results) => {
-      if (error) return res.status(500).json({ error: error.message });
-      if (results.length === 0) return res.status(404).json({ error: 'Borrowed request not found' });
-
-      const request = results[0];
-      const actualReturnDate = new Date().toISOString().split('T')[0];
-
-      db.query(
-        'UPDATE requests SET status = "returned", receiverId = ?, actualReturnDate = ? WHERE id = ?',
-        [staffId, actualReturnDate, requestId],
-        (error, results) => {
-          if (error) return res.status(500).json({ error: error.message });
-
-          db.query(
-            'UPDATE assets SET status = "available" WHERE id = ?',
-            [request.assetId],
-            (error, assetResults) => {
-              if (error) return res.status(500).json({ error: error.message });
-              res.json({
-                message: 'Asset returned successfully',
-                actualReturnDate: actualReturnDate
-              });
-            }
-          );
-        }
-      );
-    });
-  },
-
   getBorrowedRequests: (req, res) => {
     db.query(`
       SELECT 
@@ -362,7 +321,82 @@ const requestsController = {
         });
       }
     );
-  }
+  },
+  getReturningRequests: (req, res) => {
+  db.query(`
+    SELECT 
+      r.id,
+      a.id AS assetId,
+      a.name AS asset_name,
+      u.id AS userId,
+      u.name AS student_name,
+      approver.name AS approver_name,
+      receiver.name AS receiver_name,
+      r.borrowDate,
+      r.returnDate
+    FROM requests r
+    JOIN assets a ON r.assetId = a.id
+    JOIN users u ON r.userId = u.id
+    LEFT JOIN users approver ON r.approvalId = approver.id
+    LEFT JOIN users receiver ON r.receiverId = receiver.id
+    WHERE r.status = 'borrowed'
+    ORDER BY r.returnDate ASC
+  `, (error, results) => {
+    if (error) return res.status(500).json({ error: error.message });
+    res.json(results);
+  });
+},
+
+    processReturn: (req, res) => {
+    const requestId = req.params.id;
+    const { staffId } = req.body; // ไอดีของคนกด return
+
+    if (!staffId) {
+        return res.status(400).json({ error: 'Staff ID is required' });
+    }
+
+    // 1. ดึง request ที่ status = 'borrowed'
+    db.query(
+        `SELECT * FROM requests WHERE id = ? AND status = 'borrowed'`,
+        [requestId],
+        (err, results) => {
+            if (err) return res.status(500).json({ error: err.message });
+            if (results.length === 0) return res.status(404).json({ error: 'Borrowed request not found' });
+
+            const request = results[0];
+            const assetId = request.assetId;
+
+            const now = new Date(); // วันที่ปัจจุบัน
+            const formattedDate = now.toISOString().slice(0, 19).replace('T', ' '); // YYYY-MM-DD HH:MM:SS
+
+            // 2. อัปเดต request: status = 'returned', receiverId = staffId, actualReturnDate = now
+            db.query(
+                'UPDATE requests SET status = "returned", receiverId = ?, actualReturnDate = ? WHERE id = ?',
+                [staffId, formattedDate, requestId],
+                (err, updateRequest) => {
+                    if (err) return res.status(500).json({ error: err.message });
+
+                    // 3. อัปเดต asset: status = 'available'
+                    db.query(
+                        'UPDATE assets SET status = "available" WHERE id = ?',
+                        [assetId],
+                        (err, updateAsset) => {
+                            if (err) return res.status(500).json({ error: err.message });
+
+                            res.json({
+                                message: 'Return processed successfully',
+                                requestId: requestId,
+                                assetId: assetId,
+                                receiverId: staffId,
+                                actualReturnDate: formattedDate
+                            });
+                        }
+                    );
+                }
+            );
+        }
+    );
+}
 };
 
 module.exports = requestsController;

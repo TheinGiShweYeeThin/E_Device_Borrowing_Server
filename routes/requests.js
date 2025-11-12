@@ -13,7 +13,13 @@ router.put('/:id/approve-reject', requestsController.approveOrRejectRequest);
 
 router.get('/staff/history', requestsController.getAllHistory);
 router.get('/borrowed', requestsController.getBorrowedRequests); 
-router.put('/:id/return', requestsController.processReturn); 
 router.delete('/:id', requestsController.deleteRequest); 
+
+
+
+
+router.put('/:id', requestsController.approveOrRejectRequest);
+router.get('/returning', requestsController.getReturningRequests);
+router.put('/return/:id', requestsController.processReturn);
 
 module.exports = router;
