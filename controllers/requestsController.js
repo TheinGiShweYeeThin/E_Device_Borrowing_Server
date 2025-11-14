@@ -37,7 +37,7 @@ const requestsController = {
     JOIN users u ON r.userId = u.id
     LEFT JOIN users receiver ON r.receiverId = receiver.id
     WHERE r.approvalId = ?
-    ORDER BY r.borrowDate DESC
+    ORDER BY r.borrowDate DESC, r.returnDate DESC, r.id DESC
   `, [lecturerId], (error, results) => {
       if (error) return res.status(500).json({ error: error.message });
       res.json(results);
@@ -202,8 +202,8 @@ const requestsController = {
   approveOrRejectRequest: (req, res) => {
     const requestId = req.params.id;
     const { action, rejectionReason, lecturerId } = req.body;
-  
-  
+
+
     db.query(`
       SELECT r.*, a.status as asset_status, a.id as asset_id
       FROM requests r 
@@ -213,14 +213,14 @@ const requestsController = {
       if (error) {
         return res.status(500).json({ error: error.message });
       }
-      
+
       if (results.length === 0) {
         return res.status(404).json({ error: 'Pending request not found' });
       }
-  
+
       const request = results[0];
       const assetId = request.asset_id;
-      
+
       const updateRequest = (callback) => {
         if (action === 'approve') {
           db.query(
@@ -236,23 +236,23 @@ const requestsController = {
           );
         }
       };
-  
+
       const updateAsset = (assetStatus, callback) => {
-        
+
         db.query(
           'UPDATE assets SET status = ? WHERE id = ?',
           [assetStatus, assetId],
           callback
         );
       };
-  
+
       updateRequest((error, results) => {
         if (error) {
           return res.status(500).json({ error: error.message });
         }
-  
-        const assetStatus = action === 'approve' ? 'borrowed' : 'available'; 
-        
+
+        const assetStatus = action === 'approve' ? 'borrowed' : 'available';
+
         updateAsset(assetStatus, (error, assetResults) => {
           if (error) {
             // If asset update fails, revert the request
@@ -264,11 +264,11 @@ const requestsController = {
                 console.error('Failed to revert request:', revertError);
               }
             );
-            return res.status(500).json({ 
-              error: 'Failed to update asset status. Request reverted.' 
+            return res.status(500).json({
+              error: 'Failed to update asset status. Request reverted.'
             });
           }
-  
+
           res.json({
             message: `Request ${action === 'approve' ? 'approved' : 'rejected'} successfully`,
             assetUpdated: true
@@ -329,7 +329,7 @@ const requestsController = {
     );
   },
   getReturningRequests: (req, res) => {
-  db.query(`
+    db.query(`
     SELECT 
       r.id,
       a.id AS assetId,
@@ -348,61 +348,61 @@ const requestsController = {
     WHERE r.status = 'borrowed'
     ORDER BY r.returnDate ASC
   `, (error, results) => {
-    if (error) return res.status(500).json({ error: error.message });
-    res.json(results);
-  });
-},
+      if (error) return res.status(500).json({ error: error.message });
+      res.json(results);
+    });
+  },
 
-    processReturn: (req, res) => {
+  processReturn: (req, res) => {
     const requestId = req.params.id;
     const { staffId } = req.body; // ไอดีของคนกด return
 
     if (!staffId) {
-        return res.status(400).json({ error: 'Staff ID is required' });
+      return res.status(400).json({ error: 'Staff ID is required' });
     }
 
     // 1. ดึง request ที่ status = 'borrowed'
     db.query(
-        `SELECT * FROM requests WHERE id = ? AND status = 'borrowed'`,
-        [requestId],
-        (err, results) => {
+      `SELECT * FROM requests WHERE id = ? AND status = 'borrowed'`,
+      [requestId],
+      (err, results) => {
+        if (err) return res.status(500).json({ error: err.message });
+        if (results.length === 0) return res.status(404).json({ error: 'Borrowed request not found' });
+
+        const request = results[0];
+        const assetId = request.assetId;
+
+        const now = new Date(); // วันที่ปัจจุบัน
+        const formattedDate = now.toISOString().slice(0, 19).replace('T', ' '); // YYYY-MM-DD HH:MM:SS
+
+        // 2. อัปเดต request: status = 'returned', receiverId = staffId, actualReturnDate = now
+        db.query(
+          'UPDATE requests SET status = "returned", receiverId = ?, actualReturnDate = ? WHERE id = ?',
+          [staffId, formattedDate, requestId],
+          (err, updateRequest) => {
             if (err) return res.status(500).json({ error: err.message });
-            if (results.length === 0) return res.status(404).json({ error: 'Borrowed request not found' });
 
-            const request = results[0];
-            const assetId = request.assetId;
-
-            const now = new Date(); // วันที่ปัจจุบัน
-            const formattedDate = now.toISOString().slice(0, 19).replace('T', ' '); // YYYY-MM-DD HH:MM:SS
-
-            // 2. อัปเดต request: status = 'returned', receiverId = staffId, actualReturnDate = now
+            // 3. อัปเดต asset: status = 'available'
             db.query(
-                'UPDATE requests SET status = "returned", receiverId = ?, actualReturnDate = ? WHERE id = ?',
-                [staffId, formattedDate, requestId],
-                (err, updateRequest) => {
-                    if (err) return res.status(500).json({ error: err.message });
+              'UPDATE assets SET status = "available" WHERE id = ?',
+              [assetId],
+              (err, updateAsset) => {
+                if (err) return res.status(500).json({ error: err.message });
 
-                    // 3. อัปเดต asset: status = 'available'
-                    db.query(
-                        'UPDATE assets SET status = "available" WHERE id = ?',
-                        [assetId],
-                        (err, updateAsset) => {
-                            if (err) return res.status(500).json({ error: err.message });
-
-                            res.json({
-                                message: 'Return processed successfully',
-                                requestId: requestId,
-                                assetId: assetId,
-                                receiverId: staffId,
-                                actualReturnDate: formattedDate
-                            });
-                        }
-                    );
-                }
+                res.json({
+                  message: 'Return processed successfully',
+                  requestId: requestId,
+                  assetId: assetId,
+                  receiverId: staffId,
+                  actualReturnDate: formattedDate
+                });
+              }
             );
-        }
+          }
+        );
+      }
     );
-}
+  }
 };
 
 module.exports = requestsController;
